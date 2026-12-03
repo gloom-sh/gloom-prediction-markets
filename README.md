@@ -18,6 +18,8 @@ Categories are the pane's tabs: `h`/`l` or the left and right arrows move betwee
 
 `gloomberb predictions [venue] [category] [tab] [search...]` launches the app straight into the pane, for example `gloomberb predictions polymarket world ending iran`. `gloomberb fn prediction-markets` returns the same model headlessly. Its rows are dated by when the venue last refreshed their prices, where it says so (Polymarket); a market Polymarket has not refreshed in a day is left out, and `--stale` lists it with `not refreshed since <date>` as its status.
 
+The headless Top report compares 24h volume within each unit and interleaves those lists. It does not rank dollars against contract counts. Search fills in reported metrics for a bounded set of hits; an unknown metric stays blank. Group deadlines remain the earliest deadline among the listed targets, even when the venue still reports the row as open.
+
 The plugin also registers a `prediction-markets.series` chart-series capability, so a market's price history can be plotted in the chart composer next to anything else Gloom charts.
 
 ## Data

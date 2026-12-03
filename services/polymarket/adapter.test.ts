@@ -191,6 +191,28 @@ describe("polymarket catalog paging", () => {
     expect(direct).toHaveLength(2);
     expect(nextPolymarketCatalogOffset("all", "inflation")).toBeNull();
   });
+
+  test("hydrates a bounded set of search hits with matching reported metrics only", async () => {
+    const hits = Array.from({ length: 10 }, (_, index) => {
+      const event = polymarketEvent(String(100 + index), [{ id: `iran-${index}`, volume: 0 }]);
+      return { ...event, markets: event.markets.map(({ id, volume24hr: _volume, ...market }) => ({ ...market, slug: id })) };
+    });
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: Request | string | URL) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/public-search") return json({ events: hits });
+      const id = path.split("/").at(-1)!;
+      calls.push(id);
+      const index = Number(id) - 100;
+      const event = polymarketEvent(id, [{ id: `iran-${index}`, volume: 35 }, { id: "not-a-hit", volume: 99 }]);
+      return json({ ...event, openInterest: 200, markets: event.markets.map((market) => ({ ...market, slug: market.id, openInterest: 20 })) });
+    }) as typeof fetch;
+    const rows = await loadPolymarketCatalog("iran", "all", { hydrateSearchMetrics: true });
+    expect(calls.sort()).toEqual(["100", "101", "102", "103", "104", "105", "106", "107"]);
+    expect(rows).toHaveLength(10);
+    expect(rows.find(({ title }) => title === "iran-0")).toMatchObject({ volume24h: 35, openInterest: 20 });
+    expect(rows.find(({ title }) => title === "iran-9")).toMatchObject({ volume24h: null, openInterest: null });
+  });
 });
 
 describe("polymarket refresh times", () => {

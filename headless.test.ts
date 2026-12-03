@@ -83,6 +83,28 @@ function dependencies(seen: string[]): PredictionMarketsHeadlessDependencies {
 }
 
 describe("prediction markets headless", () => {
+  test("compares volume only within units and preserves the pane's group deadline", async () => {
+    const now = new Date("2026-09-04T21:00:00Z");
+    const group = [
+      { ...market("early", "polymarket", "Iran early", 900, "2026-09-03T00:00:00Z"), eventId: "iran", eventLabel: "Iran deadlines" },
+      { ...market("late", "polymarket", "Iran late", 100, "2026-12-03T00:00:00Z"), eventId: "iran", eventLabel: "Iran deadlines" },
+    ];
+    const noMetrics = { ...market("no-metrics", "kalshi", "Iran unknown", 0, "2026-12-01T00:00:00Z"), openInterest: null };
+    const other = [noMetrics,
+      { ...market("contracts", "kalshi", "Iran contracts", 9, "2026-12-01T00:00:00Z"), volume24hUnit: "contracts" as const },
+      market("usd-second", "polymarket", "Iran dollars", 800, "2026-12-01T00:00:00Z"),
+    ];
+    const definition = createPredictionMarketsHeadless({ loadPolymarket: async () => [...group, other[2]!],
+      loadKalshi: async () => other.slice(0, 2), now: () => now });
+    const result = await definition.load(args("Iran", { tab: "top", limit: 3 }), context);
+    expect(result.rows.map((row) => [row.volume24h, row.volume24hUnit])).toEqual([[1000, "usd"], [9, "contracts"], [800, "usd"]]);
+    expect(result.rows[0]).toMatchObject({ status: "open", endsAt: "2026-09-03T00:00:00Z" });
+    const volume = result.textColumns?.find(({ key }) => key === "volume24h")?.textFormat;
+    expect(volume?.(1000, result.rows[0]!)).toContain("$");
+    expect(volume?.(9, result.rows[1]!)).toBe("9 ct");
+    expect(result.columns?.map(({ key }) => key)).toContain("openInterestUnit");
+  });
+
   test("projects venue data through the pane's shared row ordering", async () => {
     const definition = createPredictionMarketsHeadless(dependencies([]));
 

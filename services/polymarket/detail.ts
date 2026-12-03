@@ -37,19 +37,20 @@ import type {
 export async function loadPolymarketEvent(
   eventId: string | undefined,
   signal?: AbortSignal,
+  purpose: "rules" | "metrics" = "rules",
 ): Promise<PolymarketEventRecord | null> {
   if (!eventId) return null;
   signal?.throwIfAborted();
   try {
     return await loadCachedPredictionResource(
-      "rules",
+      purpose === "metrics" ? "detail" : "rules",
       `polymarket:event:${eventId}`,
       async () =>
         await fetchJson<PolymarketEventRecord>(
           `https://gamma-api.polymarket.com/events/${eventId}`,
           signal,
         ),
-      PREDICTION_CACHE_POLICIES.rules,
+      purpose === "metrics" ? PREDICTION_CACHE_POLICIES.detail : PREDICTION_CACHE_POLICIES.rules,
     );
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;

@@ -14,8 +14,10 @@ import {
   PREDICTION_CACHE_POLICIES,
 } from "../fetch";
 import {
+  extractPolymarketSlug,
   normalizePolymarketCatalog,
 } from "./normalize";
+import { loadPolymarketEvent } from "./detail";
 import type {
   PolymarketEventRecord,
   PolymarketSearchResponse,
@@ -144,12 +146,15 @@ async function loadPolymarketCatalogPages(
   return emptyPolymarketPages();
 }
 
-/** One search request. The search payload is enough for the list. Detail still loads the event. */
+const MAX_SEARCH_METRIC_EVENTS = 8;
+
+/** One search request for discovery, with optional bounded reads for report metrics. */
 export async function loadPolymarketSearchHits(
   searchQuery: string,
   categoryId: PredictionCategoryId,
   limit = 40,
   signal?: AbortSignal,
+  hydrateMetrics = false,
 ): Promise<PredictionMarketSummary[]> {
   const normalizedQuery = searchQuery.trim().toLowerCase();
   if (!normalizedQuery) return [];
@@ -158,17 +163,39 @@ export async function loadPolymarketSearchHits(
     buildPolymarketSearchUrl(normalizedQuery, requestedLimit),
     signal,
   );
-  return normalizePolymarketCatalog(
+  const hits = normalizePolymarketCatalog(
     (response.events ?? []).slice(0, requestedLimit),
     normalizedQuery,
     categoryId,
   ).slice(0, requestedLimit);
+  if (!hydrateMetrics) return hits;
+  const eventIds = [...new Set(hits.flatMap((hit) => hit.eventId && /^\d+$/.test(hit.eventId)
+    && ((hit.volume24h == null && hit.eventVolume24h == null) || (hit.openInterest == null && hit.eventOpenInterest == null))
+    ? [hit.eventId] : []))].slice(0, MAX_SEARCH_METRIC_EVENTS);
+  const events = await Promise.all(eventIds.map((id) => loadPolymarketEvent(id, signal, "metrics")));
+  const canonical = normalizePolymarketCatalog(events.filter((event, index): event is PolymarketEventRecord => event?.id === eventIds[index]), "", "all");
+  const byId = new Map(canonical.map((market) => [market.key, market]));
+  const eventSlug = (market: PredictionMarketSummary) => {
+    const slug = extractPolymarketSlug(market.url);
+    return slug ? `${market.eventId}:${slug}` : null;
+  };
+  const bySlug = new Map(canonical.flatMap((market) => {
+    const slug = eventSlug(market);
+    return slug ? [[slug, market] as const] : [];
+  }));
+  return hits.map((hit) => {
+    const slug = eventSlug(hit);
+    const report = byId.get(hit.key) ?? (slug ? bySlug.get(slug) : undefined);
+    if (!report || report.eventId !== hit.eventId) return hit;
+    return { ...hit, volume24h: hit.volume24h ?? report.volume24h, openInterest: hit.openInterest ?? report.openInterest,
+      eventVolume24h: hit.eventVolume24h ?? report.eventVolume24h, eventOpenInterest: hit.eventOpenInterest ?? report.eventOpenInterest };
+  });
 }
 
 export async function loadPolymarketCatalog(
   searchQuery = "",
   categoryId: PredictionCategoryId = "all",
-  options: { limit?: number; signal?: AbortSignal } = {},
+  options: { limit?: number; signal?: AbortSignal; hydrateSearchMetrics?: boolean } = {},
 ): Promise<PredictionMarketSummary[]> {
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const requestedLimit = Math.max(1, Math.min(200, options.limit ?? 200));
@@ -178,10 +205,10 @@ export async function loadPolymarketCatalog(
   const limitedOffsets = pageOffsets(Math.ceil(Math.min(requestedLimit, 100) / POLYMARKET_PAGE_SIZE));
   return await loadCachedPredictionResource(
     "catalog",
-    `${buildPredictionCatalogResourceKey("polymarket", categoryId, normalizedQuery)}:${requestedLimit}`,
+    `${buildPredictionCatalogResourceKey("polymarket", categoryId, normalizedQuery)}:${requestedLimit}${options.hydrateSearchMetrics && normalizedQuery ? ":metrics" : ""}`,
     async () => {
       if (normalizedQuery.length > 0) {
-        return loadPolymarketSearchHits(normalizedQuery, categoryId, requestedLimit, options.signal);
+        return loadPolymarketSearchHits(normalizedQuery, categoryId, requestedLimit, options.signal, options.hydrateSearchMetrics);
       }
 
       if (categoryId !== "all") {

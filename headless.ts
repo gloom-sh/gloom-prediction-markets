@@ -6,6 +6,9 @@ import type {
 import { PREDICTION_CATEGORY_OPTIONS } from "./categories";
 import {
   filterPredictionMarkets,
+  formatPredictionMetric,
+  formatPredictionPercent,
+  formatPredictionSpread,
   getDefaultPredictionSort,
   sortPredictionMarkets,
 } from "./metrics";
@@ -21,16 +24,23 @@ import type {
   PredictionListRow,
   PredictionMarketSummary,
   PredictionVenueScope,
+  PredictionVolumeUnit,
 } from "./types";
 
 const PREDICTION_COLUMNS = [
   { key: "venue", header: "Venue" },
   { key: "title", header: "Market" },
   { key: "target", header: "Target" },
-  { key: "yesProbability", header: "Yes", align: "right" as const },
-  { key: "spread", header: "Spread", align: "right" as const },
-  { key: "volume24h", header: "24h volume", align: "right" as const },
-  { key: "openInterest", header: "Open interest", align: "right" as const },
+  { key: "yesProbability", header: "Yes (fraction)", textHeader: "Yes", align: "right" as const,
+    textFormat: (value: unknown) => formatPredictionPercent(value as number | null) },
+  { key: "spread", header: "Spread (fraction)", textHeader: "Spread", align: "right" as const,
+    textFormat: (value: unknown) => formatPredictionSpread(value as number | null) },
+  { key: "volume24h", header: "24h volume", align: "right" as const,
+    textFormat: (value: unknown, row: Record<string, unknown>) => formatPredictionMetric(value as number | null, row.volume24hUnit as PredictionVolumeUnit) },
+  { key: "volume24hUnit", header: "24h volume unit" },
+  { key: "openInterest", header: "Open interest", align: "right" as const,
+    textFormat: (value: unknown, row: Record<string, unknown>) => formatPredictionMetric(value as number | null, row.openInterestUnit as PredictionVolumeUnit) },
+  { key: "openInterestUnit", header: "Open interest unit" },
   { key: "endsAt", header: "Ends" },
   { key: "status", header: "Status" },
   { key: "category", header: "Category" },
@@ -41,6 +51,7 @@ export interface PredictionMarketsHeadlessDependencies {
     query: string,
     category: PredictionCategoryId,
     limit: number,
+    signal?: AbortSignal,
   ): Promise<PredictionMarketSummary[]>;
   loadKalshi(
     query: string,
@@ -71,10 +82,10 @@ async function loadKalshiMarkets(
 }
 
 const defaultDependencies: PredictionMarketsHeadlessDependencies = {
-  loadPolymarket: (query, category, limit) => loadPolymarketCatalog(
+  loadPolymarket: (query, category, limit, signal) => loadPolymarketCatalog(
     query,
     category,
-    { limit },
+    { limit, signal, hydrateSearchMetrics: true },
   ),
   loadKalshi: loadKalshiMarkets,
   now: () => new Date(),
@@ -171,6 +182,27 @@ function rowForHeadless(row: PredictionListRow, now: Date) {
   };
 }
 
+const hasVolume = (row: PredictionListRow) => row.volume24h != null && Number.isFinite(row.volume24h) && row.volume24h > 0;
+
+function topReportRows(rows: PredictionListRow[]): PredictionListRow[] {
+  const groups = new Map<PredictionVolumeUnit, PredictionListRow[]>();
+  const inactive: PredictionListRow[] = [];
+  const unknown: PredictionListRow[] = [];
+  for (const row of rows) {
+    if (!hasVolume(row)) {
+      (row.openInterest != null && row.openInterest > 0 ? inactive : unknown).push(row);
+      continue;
+    }
+    const group = groups.get(row.volume24hUnit) ?? [];
+    group.push(row);
+    groups.set(row.volume24hUnit, group);
+  }
+  const ranked = [...groups.values()].map((group) => sortPredictionMarkets(group, getDefaultPredictionSort("top")));
+  const interleaved = Array.from({ length: Math.max(0, ...ranked.map((group) => group.length)) }, (_, index) =>
+    ranked.flatMap((group) => group[index] ? [group[index]!] : [])).flat();
+  return [...interleaved, ...inactive, ...unknown];
+}
+
 export function projectPredictionMarketsHeadless(
   markets: PredictionMarketSummary[],
   errors: string[],
@@ -178,28 +210,34 @@ export function projectPredictionMarketsHeadless(
   now: Date,
 ): HeadlessRowsResult {
   const selection = selectionFor(args);
-  const listed = sortPredictionMarkets(
-    filterPredictionMarkets(
-      buildPredictionListRows(markets),
-      selection.tab,
-      selection.venue,
-      selection.category,
-      selection.query,
-      new Set(),
-    ),
-    getDefaultPredictionSort(selection.tab),
+  const filtered = filterPredictionMarkets(
+    buildPredictionListRows(markets),
+    selection.tab,
+    selection.venue,
+    selection.category,
+    selection.query,
+    new Set(),
   );
+  const listed = selection.tab === "top" ? topReportRows(filtered) : sortPredictionMarkets(filtered, getDefaultPredictionSort(selection.tab));
   // Markets the venue stopped refreshing a day ago or more are left out of the open markets unless asked for.
   const rows = selection.stale ? listed : listed.filter((row) => staleSince(row, now) == null);
   const leftOut = listed.length - rows.length;
   const selectedRows = rows.slice(0, selection.limit).map((row) => rowForHeadless(row, now));
   const venues = [...new Set(markets.map((market) => PREDICTION_VENUE_LABELS[market.venue] ?? market.venue))];
+  const notes = [];
+  if (selection.tab === "top" && new Set(rows.filter(hasVolume).map((row) => row.volume24hUnit)).size > 1) {
+    notes.push("Top rows are ordered by 24h volume within each unit and interleaved, not ranked across units.");
+  }
+  if (leftOut > 0) {
+    notes.push(`${leftOut} ${leftOut === 1 ? "market" : "markets"} not refreshed in a day ${leftOut === 1 ? "is" : "are"} left out; --stale lists ${leftOut === 1 ? "it" : "them"}.`);
+  }
 
   return {
     columns: PREDICTION_COLUMNS,
+    textColumns: PREDICTION_COLUMNS.filter(({ key }) => !key.endsWith("Unit")),
     rows: selectedRows,
     errors: errors.length > 0 ? errors : undefined,
-    ...(leftOut > 0 ? { notes: [`${leftOut} ${leftOut === 1 ? "market" : "markets"} not refreshed in a day ${leftOut === 1 ? "is" : "are"} left out; --stale lists ${leftOut === 1 ? "it" : "them"}.`] } : {}),
+    ...(notes.length ? { notes } : {}),
     // Read from the venues themselves, not through Gloom Cloud.
     ...(venues.length > 0 ? { freshness: { source: venues.join(" and ") } } : {}),
     metadata: {
@@ -293,7 +331,7 @@ export function createPredictionMarketsHeadless(
       if (venueInScope("polymarket", selection.venue)) {
         requested.push({
           venue: "polymarket",
-          load: dependencies.loadPolymarket(selection.query, selection.category, 200),
+          load: dependencies.loadPolymarket(selection.query, selection.category, 200, context?.signal),
         });
       }
       if (venueInScope("kalshi", selection.venue)) {
