@@ -24,11 +24,53 @@ interface KalshiSeriesSearchResponse {
   current_page: Array<{
     series_ticker?: string;
     series_title?: string;
+    event_ticker?: string;
+    event_title?: string;
+    markets?: Array<{ title?: string }>;
     category?: string;
     tags?: string[] | null;
     total_series_volume?: number;
   }>;
   next_cursor?: string;
+}
+
+function searchIndexUrl(query: string, cursor?: string): string {
+  const url = new URL("https://api.elections.kalshi.com/v1/search/series");
+  url.searchParams.set("query", query);
+  url.searchParams.set("page_size", String(KALSHI_SERIES_SEARCH_PAGE_SIZE));
+  if (cursor) url.searchParams.set("cursor", cursor);
+  return url.toString();
+}
+
+const titleWords = (title: string) => title.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+async function loadTitleMatches(query: string, categoryId: PredictionCategoryId, signal: AbortSignal): Promise<PredictionMarketSummary[]> {
+  const words = titleWords(query);
+  if (words.split(" ").length < 3) return [];
+  const matches = (title = "") => {
+    const candidate = titleWords(title);
+    return candidate === words || (words.split(" ").length >= 5 && candidate.startsWith(`${words} `));
+  };
+  const page = await loadCachedPredictionResource(
+    "catalog",
+    `kalshi:event-title:${words}`,
+    () => fetchJson<KalshiSeriesSearchResponse>(searchIndexUrl(words), signal),
+    PREDICTION_CACHE_POLICIES.catalog,
+  );
+  const candidates = new Map<string, boolean>();
+  for (const event of page.current_page ?? []) {
+    const ticker = event.event_ticker;
+    if (!ticker) continue;
+    const eventMatches = matches(event.event_title);
+    if (eventMatches || event.markets?.some((market) => matches(market.title))) {
+      candidates.set(ticker, eventMatches || candidates.get(ticker) === true);
+    }
+  }
+  const results = await Promise.all([...candidates].slice(0, 3).map(async ([ticker, eventMatches]) => {
+    const markets = await loadEventByTicker(ticker, categoryId, signal).catch(() => []);
+    return markets.filter((market) => market.status === "open" && (eventMatches || matches(market.title)));
+  }));
+  return results.flat();
 }
 
 export interface RankedKalshiSeries {
@@ -149,11 +191,7 @@ export async function loadKalshiPagedSeriesSearch(
       let cursor = "";
       for (;;) {
         signal?.throwIfAborted();
-        const url = new URL("https://api.elections.kalshi.com/v1/search/series");
-        url.searchParams.set("query", query);
-        url.searchParams.set("page_size", String(KALSHI_SERIES_SEARCH_PAGE_SIZE));
-        if (cursor) url.searchParams.set("cursor", cursor);
-        const page = await fetchJson<KalshiSeriesSearchResponse>(url.toString(), signal);
+        const page = await fetchJson<KalshiSeriesSearchResponse>(searchIndexUrl(query, cursor), signal);
         signal?.throwIfAborted();
         if (!Array.isArray(page.current_page)) throw new Error("Invalid Kalshi series search page.");
         for (const item of page.current_page) {
@@ -215,7 +253,7 @@ async function loadEventByTicker(
   if (!response.event) return [];
   return normalizeKalshiCatalog([{
     ...response.event,
-    markets: response.markets,
+    markets: response.event.markets?.length ? response.event.markets : response.markets,
   }], "", categoryId);
 }
 
@@ -261,6 +299,9 @@ export async function streamKalshiSeriesSearch(
     } catch {
       if (signal.aborted) return emitted;
     }
+  } else {
+    publish(await loadTitleMatches(query, searchCategory, signal).catch(() => []));
+    if (emitted || signal.aborted) return emitted;
   }
   const rankQuery = eventTicker?.split("-")[0] ?? seriesTicker ?? query;
   let seriesList: KalshiSeriesListItem[];
