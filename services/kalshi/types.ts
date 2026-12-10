@@ -43,13 +43,7 @@ export interface KalshiEventsResponse {
 }
 
 export interface KalshiEventResponse {
-  event: {
-    title: string;
-    sub_title?: string;
-    category?: string;
-    event_ticker?: string;
-    series_ticker?: string;
-  };
+  event: KalshiEventRecord;
   markets: KalshiMarketRecord[];
 }
 

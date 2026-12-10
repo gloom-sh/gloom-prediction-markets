@@ -138,6 +138,35 @@ describe("loadKalshiPagedSeriesSearch", () => {
 });
 
 describe("streamKalshiSeriesSearch", () => {
+  test.each(["Will the Fed cut rates in December 2026?", "Will the Fed cut rates in December 2026", "Will the Fed cut rates in December"])(
+    "finds the active market by its question when the series title differs: %s", async (query) => {
+      const title = "Will the Fed cut rates in December 2026?";
+      const ticker = "KXFEDDECISION-26DEC-CUT";
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = new URL(requestUrl(input));
+        if (url.pathname === "/v1/search/series") {
+          return jsonResponse({ current_page: [{
+            series_ticker: "KXFEDDECISION", series_title: "Fed meeting", event_ticker: "KXFEDDECISION-26DEC",
+            event_title: "Fed decision this month", markets: [{ title }],
+          }] });
+        }
+        if (url.pathname.endsWith("/events/KXFEDDECISION-26DEC")) {
+          return jsonResponse({
+            event: {
+              title: "Fed decision this month", event_ticker: "KXFEDDECISION-26DEC", series_ticker: "KXFEDDECISION",
+              markets: [kalshiMarket(ticker, title), kalshiMarket("KXFEDDECISION-26DEC-HOLD", "Will the Fed hold rates?")],
+            },
+            markets: [],
+          });
+        }
+        return jsonResponse({ series: [], events: [] });
+      }) as typeof fetch;
+      const ids: string[] = [];
+      await streamKalshiSeriesSearch(query, "all", new AbortController().signal, (rows) => { ids.push(...rows.map((row) => row.marketId)); });
+      expect(ids).toEqual([ticker]);
+    },
+  );
+
   test("loads the event ticker from a pasted Kalshi URL", async () => {
     const urls: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
