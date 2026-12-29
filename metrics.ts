@@ -1,4 +1,4 @@
-import { colors } from "gloomberb/theme";
+import { colors, priceColor } from "gloomberb/theme";
 import { formatCompact, formatNumber, formatTimeAgo } from "gloomberb/utils";
 import { compareSortValues } from "gloomberb/utils";
 import type {
@@ -75,7 +75,7 @@ export function getPredictionProbabilityColor(
   if (value == null || !Number.isFinite(value)) return undefined;
   const shown = displayedPredictionPercent(value);
   if (shown >= 45 && shown <= 55) return undefined;
-  return shown > 55 ? colors.positive : colors.negative;
+  return priceColor(shown > 55 ? 1 : -1, colors);
 }
 
 export function formatPredictionSpread(
