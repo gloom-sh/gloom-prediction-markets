@@ -7,7 +7,7 @@ import {
 } from "gloomberb/components";
 import { EmptyState } from "gloomberb/components";
 import { useShortcut } from "gloomberb/react";
-import { colors } from "gloomberb/theme";
+import { colors, priceColor } from "gloomberb/theme";
 import { formatNumber, formatPercentRaw, isPlainKey, isPlainKeyboardEvent } from "gloomberb/utils";
 import type { PricePoint } from "gloomberb/types/financials";
 import type { PredictionHistoryPoint, PredictionHistoryRange } from "./types";
@@ -157,11 +157,12 @@ export function PredictionMarketChart({
   const last = pricePoints[pricePoints.length - 1] ?? null;
   const delta = first && last ? last.close - first.close : 0;
   const deltaPct = first?.close ? (delta / first.close) * 100 : 0;
+  const deltaColor = delta > 0 || delta < 0 ? priceColor(delta, colors) : colors.text;
   const chartHeight = Math.max(height - 1, 2);
   const priceSeries = pricePointsToResolvedSeries(pricePoints, {
     id: "prediction-price",
     label: "YES price",
-    color: delta > 0 ? colors.positive : delta < 0 ? colors.negative : colors.text,
+    color: deltaColor,
     unit: "USD",
     style: "area",
     axis: "right",
@@ -179,15 +180,7 @@ export function PredictionMarketChart({
           />
         )}
         <Box flexGrow={1} />
-        <Text
-          fg={
-            delta > 0
-              ? colors.positive
-              : delta < 0
-                ? colors.negative
-                : colors.text
-          }
-        >
+        <Text fg={deltaColor}>
           {`${formatNumber(last?.close ?? 0, 3)}  ${formatPercentRaw(deltaPct)}`}
         </Text>
       </Box>

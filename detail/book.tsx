@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { DataTableView, type DataTableColumn } from "gloomberb/components";
-import { colors } from "gloomberb/theme";
+import { colors, priceColor } from "gloomberb/theme";
 import { formatNumber } from "gloomberb/utils";
 import { formatPredictionProbability } from "../metrics";
 import {
@@ -130,7 +130,7 @@ export function PredictionMarketBookView({
           case "side":
             return {
               text: row.side === "buy" ? "BID" : "ASK",
-              color: color(row.side === "buy" ? colors.positive : colors.negative),
+              color: color(priceColor(row.side === "buy" ? 1 : -1, colors)),
             };
           case "price":
             return {

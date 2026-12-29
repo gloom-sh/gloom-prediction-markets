@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { DataTableView, type DataTableColumn } from "gloomberb/components";
-import { colors } from "gloomberb/theme";
+import { colors, priceColor } from "gloomberb/theme";
 import { formatNumber } from "gloomberb/utils";
 import { formatPredictionProbability } from "../metrics";
 import type { PredictionTrade } from "../types";
@@ -62,7 +62,7 @@ export function PredictionMarketTradesView({
       renderCell={(trade, column, _index, rowState) => {
         const color = (fallback: string) =>
           rowState.selected ? undefined : fallback;
-        const tradeColor = trade.side === "buy" ? colors.positive : colors.negative;
+        const tradeColor = priceColor(trade.side === "buy" ? 1 : -1, colors);
         switch (column.id) {
           case "time":
             return {
